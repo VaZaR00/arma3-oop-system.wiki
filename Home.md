@@ -1,9 +1,12 @@
-# CFM OOP System — Developer Guide
+# Arma 3 SQF OOP System — Developer Guide
 
-**CFM OOP (`CFM_OOP`)** is a lightweight, namespace-backed Object-Oriented Programming macro DSL and runtime for Arma 3 SQF. Originally built to power the **Camera Feed Monitors (CFM)** addon, it is structured as an independent module (`CFM_OOP`) that any Arma 3 mod or mission developer can adopt to organize complex stateful, multiplayer-aware SQF systems into clean classes, instances, fields, and methods.
+**SQF OOP (`TAG_OOP`)** is a lightweight, namespace-backed Object-Oriented Programming macro DSL and runtime for Arma 3 SQF. Originally built to power the **Camera Feed Monitors** addon, it is structured as an independent, tag-agnostic module (`TAG_OOP`) that any Arma 3 mod or mission developer can adopt to organize complex stateful, multiplayer-aware SQF systems into clean classes, instances, fields, and methods.
 
-> **Target audience:** Arma 3 SQF developers and mod authors evaluating or integrating `CFM_OOP` into their own projects.  
-> **Dependencies:** `CBA_A3` (`cba_common`), `A3_Functions_F`, and `CFM_EFL` ([Extended Function Library](https://github.com/VaZaR00/arma3-extended-functions-library)).
+> **Target audience:** Arma 3 SQF developers and mod authors evaluating or integrating `TAG_OOP` into their own projects.  
+> **Dependencies:** `CBA_A3` (`cba_common`), `A3_Functions_F`, and `TAG_EFL` ([Extended Function Library](https://github.com/VaZaR00/arma3-extended-functions-library)).
+
+> **Note on `TAG`:** The OOP and EFL addons do **not** require a fixed prefix — the addon tag can be **anything you choose** (configured via `PREFX`, `OOP_PREFX`, `EFL_PREFX`, and `ADDON_PATH` in `OOP/includes/main.hpp`, `OOP/config.cpp`, and `EFL/includes/main.hpp`).  
+> Throughout this guide, **`TAG`** (e.g., `TAG_OOP`, `TAG_EFL`, `\z\tag\addons\tag_oop\...`) is used as a placeholder for that addon prefix. Replace `TAG` with whatever tag your OOP and EFL PBOs are built with (for example, `MYTAG_OOP` / `MYTAG_EFL`, or `CFM_OOP` / `CFM_EFL` if depending on an existing build). Consumer mod examples use `MYMOD` as their own `PREFX`; if you bundle OOP and EFL under your own mod's tag, `TAG` and `MYMOD` will simply be the same prefix.
 
 ---
 
@@ -16,6 +19,7 @@
    - [Compile-Time Static Field Analysis](#compile-time-static-field-analysis)
    - [Class Caching (`parsingNamespace`)](#class-caching-parsingnamespace)
 2. [Getting Started & Mod Integration](#2-getting-started--mod-integration)
+   - [Configuring the Library Tag (`TAG`)](#configuring-the-library-tag-tag)
    - [Addon Dependencies (`CfgPatches`)](#addon-dependencies-cfgpatches)
    - [Header & Macro Configuration](#header--macro-configuration)
    - [Compiling Your Classes](#compiling-your-classes)
@@ -62,15 +66,15 @@
                                | uses macros & runtime calls
                                v
 +---------------------------------------------------------------+
-|  CFM_OOP  (OOP_PREFX = CFM_OOP)                               |
+|  TAG_OOP  (OOP_PREFX = TAG_OOP)                               |
 |  - Class compiler, instance manager, method dispatcher        |
 |  - Runtime field type validation & parsingNamespace cache     |
-|  - Registers CBA event: "CFM_OOP_callClassInstance"           |
+|  - Registers CBA event: "TAG_OOP_callClassInstance"           |
 +------------------------------+--------------------------------+
                                | uses networking & base macros
                                v
 +---------------------------------------------------------------+
-|  CFM_EFL  (EFL_PREFX = CFM_EFL)                               |
+|  TAG_EFL  (EFL_PREFX = TAG_EFL)                               |
 |  - remoteEvent, pushBackNet, base preprocessor macros         |
 +------------------------------+--------------------------------+
                                |
@@ -86,7 +90,7 @@ SQF has no native class syntax. Existing SQF OOP solutions typically choose betw
 1. Storing objects inside custom HashMaps/Locations managed by a manual lifecycle or garbage collector.
 2. Attaching structured variables directly onto native Arma 3 entities (`Object`, `Group`, `Display`, `missionNamespace`, etc.).
 
-`CFM_OOP` takes the **native namespace attachment** approach:
+`TAG_OOP` takes the **native namespace attachment** approach:
 - Every instance lives directly inside an existing Arma 3 namespace (most commonly a game `Object` or `missionNamespace`).
 - When Arma deletes an `Object` (e.g., via `deleteVehicle`), all instance data attached to that object disappears automatically — no external garbage collector is required.
 - Multiple classes — and even **multiple instances of the same class** — can coexist cleanly on the same `Object` using variable prefixes (`SET_VARS_PREFIX`) and auto-incremented instance IDs.
@@ -96,50 +100,83 @@ SQF has no native class syntax. Existing SQF OOP solutions typically choose betw
 
 Understanding the exact variable layout makes debugging and writing high-performance hot-path readers effortless.
 
-Assuming your addon defines `#define PREFX MYMOD`, defines a class `Radar`, sets `SET_VARS_PREFIX("_rad")`, and declares a field `FIELD ["_range", 500]`:
+Assuming your consumer addon defines `#define PREFX MYMOD`, the OOP addon uses tag `TAG` (`OOP_PREFX = TAG_OOP`), and you define a class `Radar` with `SET_VARS_PREFIX("_rad")` and `FIELD ["_range", 500]`:
 
 | Concept | Storage Location | Naming Pattern | Example |
 | :--- | :--- | :--- | :--- |
-| **Class Registry Entry** | `missionNamespace` | `CFM_OOP_CLASS_<PREFX>_<ClassName>` | `CFM_OOP_CLASS_MYMOD_Radar` |
-| **Compiled Method Code** | `missionNamespace` | `<ClassRegistryName>_<MethodName>` | `CFM_OOP_CLASS_MYMOD_Radar_Scan` |
-| **Singleton Instance Name** | Target `_namespace` | `<ClassRegistryName>_instance` | `CFM_OOP_CLASS_MYMOD_Radar_instance` |
-| **Multi-Instance Name** | Target `_namespace` | `<ClassRegistryName>_instance_<ID>` | `CFM_OOP_CLASS_MYMOD_Radar_instance_1` |
+| **Class Registry Entry** | `missionNamespace` | `TAG_OOP_CLASS_<PREFX>_<ClassName>` | `TAG_OOP_CLASS_MYMOD_Radar` |
+| **Compiled Method Code** | `missionNamespace` | `<ClassRegistryName>_<MethodName>` | `TAG_OOP_CLASS_MYMOD_Radar_Scan` |
+| **Singleton Instance Name** | Target `_namespace` | `<ClassRegistryName>_instance` | `TAG_OOP_CLASS_MYMOD_Radar_instance` |
+| **Multi-Instance Name** | Target `_namespace` | `<ClassRegistryName>_instance_<ID>` | `TAG_OOP_CLASS_MYMOD_Radar_instance_1` |
 | **Singleton Field Variable** | Target `_namespace` | `<PREFX><varsPrefix><fieldName>` | `MYMOD_rad_range` |
 | **Multi-Instance Field Variable** | Target `_namespace` | `<PREFX><varsPrefix><fieldName>_<ID>` | `MYMOD_rad_range_1` |
-| **Method Descriptor on Instance** | Target `_namespace` | `<InstanceName>_<MethodName>` | `["CFM_OOP_CLASS_MYMOD_Radar_Scan", [...]]` |
-| **Multi-Instance ID List** | Target `_namespace` | `CFM_OOP_class_<ClassRegistryName>_InstanceIds` | `[1, 2, 3]` |
-| **Namespace Instance List** | Target `_namespace` | `CFM_OOP_namespaceClassesInstances` | `["CFM_OOP_CLASS_MYMOD_Radar_instance_1", ...]` |
-| **Global Instance Registry** | `missionNamespace` | `CFM_OOP_CLASS_instances` | `["CFM_OOP_CLASS_MYMOD_Radar_instance_1_1", ...]` |
+| **Method Descriptor on Instance** | Target `_namespace` | `<InstanceName>_<MethodName>` | `["TAG_OOP_CLASS_MYMOD_Radar_Scan", [...]]` |
+| **Multi-Instance ID List** | Target `_namespace` | `TAG_OOP_class_<ClassRegistryName>_InstanceIds` | `[1, 2, 3]` |
+| **Namespace Instance List** | Target `_namespace` | `TAG_OOP_namespaceClassesInstances` | `["TAG_OOP_CLASS_MYMOD_Radar_instance_1", ...]` |
+| **Global Instance Registry** | `missionNamespace` | `TAG_OOP_CLASS_instances` | `["TAG_OOP_CLASS_MYMOD_Radar_instance_1_1", ...]` |
 
 Because every class registry name and field variable is automatically prefixed with your addon's `PREFX`, **two independent mods can both define a class named `Controller` or `Monitor` without colliding**.
 
 ### Compile-Time Static Field Analysis
 
-When a class is compiled (`CFM_OOP_fnc_class`), each method's code block is converted to a lowercase string (`toLower (str _method)`), and the compiler checks which declared field names appear inside that string:
+When a class is compiled (`TAG_OOP_fnc_class`), each method's code block is converted to a lowercase string (`toLower (str _method)`), and the compiler checks which declared field names appear inside that string:
 
 ```sqf
 private _methodStr = toLower (str _method);
 private _methodSelfFields = _fieldsCompiled select {(toLower (_x#0)) in _methodStr};
 ```
 
-At runtime, `CFM_OOP_fnc_callClassInstance` **only fetches and type-checks the fields actually referenced by that specific method** — not every field of the class. A class with 40 fields calling a small method that touches 2 fields only loads those 2 fields.
+At runtime, `TAG_OOP_fnc_callClassInstance` **only fetches and type-checks the fields actually referenced by that specific method** — not every field of the class. A class with 40 fields calling a small method that touches 2 fields only loads those 2 fields.
 
 > **Important implication:** Because detection is substring-based, choose distinct field names with a leading underscore (e.g., `_radarRange`, not `_id` or `_pos`). See [Limitations, Costs & Caveats](#limitations-costs--caveats-cons) for details.
 
 ### Class Caching (`parsingNamespace`)
 
-In production builds (`FINAL` defined), `CFM_OOP` enables class caching in `parsingNamespace` (`CFM_OOP_cacheClasses = true`).
-- The first time a class compiles, its compiled class `HashMap` is cloned into `parsingNamespace` (`CFM_OOP_classesCache`).
-- On subsequent mission starts/restarts in the same Arma 3 session, `CFM_OOP`'s `XEH_preInit` calls `CFM_OOP_fnc_restoreAllCachedClasses`, and any `CLASS(...)` block hits `CFM_OOP_fnc_restoreCachedClass` immediately, restoring compiled methods into `missionNamespace` without re-running field analysis.
+In production builds (`FINAL` defined), `TAG_OOP` enables class caching in `parsingNamespace` (`TAG_OOP_cacheClasses = true`).
+- The first time a class compiles, its compiled class `HashMap` is cloned into `parsingNamespace` (`TAG_OOP_classesCache`).
+- On subsequent mission starts/restarts in the same Arma 3 session, `TAG_OOP`'s `XEH_preInit` calls `TAG_OOP_fnc_restoreAllCachedClasses`, and any `CLASS(...)` block hits `TAG_OOP_fnc_restoreCachedClass` immediately, restoring compiled methods into `missionNamespace` without re-running field analysis.
 - In development builds (`FINAL` not defined), caching defaults to `false` so live class edits take effect immediately on mission restart.
 
 ---
 
 ## 2. Getting Started & Mod Integration
 
+### Configuring the Library Tag (`TAG`)
+
+If you are building and packaging the OOP and EFL source repositories inside your own project, set your chosen tag (`TAG`) consistently in `OOP/includes/main.hpp` and `OOP/config.cpp` (and match it with your EFL addon's `PREFX`):
+
+```cpp
+// OOP/includes/main.hpp
+#define PREFX TAG_OOP
+#define OOP_PREFX PREFX
+#define EFL_PREFX TAG_EFL
+
+#define ADDON_PATH z\tag\addons\##PREFX##\functions
+#ifdef DEV
+#define ADDON_PATH mods\OOP_proj\OOP\functions
+#endif
+```
+
+```cpp
+// OOP/config.cpp (excerpt)
+class CfgPatches {
+    class PREFX {
+        name = "OOP System";
+        requiredAddons[] = {
+            "cba_common",
+            "A3_Functions_F",
+            "TAG_EFL"
+        };
+        ...
+    };
+};
+```
+
+> **Remember:** `TAG` can be **any valid Arma 3 addon tag** (e.g., `MYMOD`, `ACE`, `CFM`, `EX`, etc.). Just make sure the same `TAG_OOP` / `TAG_EFL` identifiers and PBO include paths (`\z\tag\addons\...`) are used across `EFL`, `OOP`, and your consumer addon.
+
 ### Addon Dependencies (`CfgPatches`)
 
-In your addon's `config.cpp`, declare `CFM_OOP` (and its base dependencies) in `requiredAddons[]`:
+In your consumer addon's `config.cpp`, declare `TAG_OOP` (and its base dependencies) in `requiredAddons[]`:
 
 ```cpp
 class CfgPatches {
@@ -152,8 +189,8 @@ class CfgPatches {
         requiredAddons[] = {
             "cba_common",
             "A3_Functions_F",
-            "CFM_EFL",
-            "CFM_OOP"
+            "TAG_EFL",
+            "TAG_OOP"
         };
     };
 };
@@ -161,33 +198,33 @@ class CfgPatches {
 
 ### Header & Macro Configuration
 
-`classDefines.hpp` relies on base utility macros from `CFM_EFL` (`STR`, `SPREFX`, `VAR_PREFIX`, `_NIL`, `IF_NIL`, `NIL_DEF`) plus two prefix definitions from your addon (`PREFX` and `OOP_PREFX`).
+`classDefines.hpp` relies on base utility macros from `TAG_EFL` (`STR`, `SPREFX`, `VAR_PREFIX`, `_NIL`, `IF_NIL`, `NIL_DEF`) plus two prefix definitions from your addon (`PREFX` and `OOP_PREFX`).
 
 #### 1. `includes/main.hpp`
 
-Define your addon prefix and point `OOP_PREFX` to `CFM_OOP`:
+Define your addon prefix and point `OOP_PREFX` to `TAG_OOP`:
 
 ```cpp
 #define PREFX MYMOD
-#define EFL_PREF CFM_EFL
-#define OOP_PREFX CFM_OOP
+#define EFL_PREF TAG_EFL
+#define OOP_PREFX TAG_OOP
 ```
 
 #### 2. `includes/defines.hpp`
 
-Include `CFM_EFL`'s `defines.hpp` before your `main.hpp`:
+Include `TAG_EFL`'s `defines.hpp` before your `main.hpp`:
 
 ```cpp
-#include "\z\cfm\addons\cfm_efl\includes\defines.hpp"
+#include "\z\tag\addons\tag_efl\includes\defines.hpp"
 #include "main.hpp"
 ```
 
 #### 3. `functions/modDefines.hpp`
 
-Include `CFM_OOP`'s `classDefines.hpp` and initialize `_ADDON_PREFX` for scripts compiled at file scope:
+Include `TAG_OOP`'s `classDefines.hpp` and initialize `_ADDON_PREFX` for scripts compiled at file scope:
 
 ```cpp
-#include "\z\cfm\addons\cfm_oop\includes\classDefines.hpp"
+#include "\z\tag\addons\tag_oop\includes\classDefines.hpp"
 
 // Your mod-specific macros & constants here...
 
@@ -201,7 +238,7 @@ _ADDON_PREFX = SPREFX;
 #include "modDefines.hpp"
 ```
 
-> **Development vs. Packed Addon Paths:** During mission-based development before packing PBOs, CFM uses an `#ifdef DEV` / `#ifndef DEV` switch to include relative local paths (`..\..\..\OOP_proj\OOP\includes\classDefines.hpp`) in dev mode and `\z\cfm\addons\cfm_oop\includes\classDefines.hpp` in packed builds.
+> **Development vs. Packed Addon Paths:** During mission-based development before packing PBOs, you can use an `#ifdef DEV` / `#ifndef DEV` switch to include relative local paths (e.g., `..\..\..\OOP_proj\OOP\includes\classDefines.hpp`) in dev mode and `\z\tag\addons\tag_oop\includes\classDefines.hpp` in packed builds.
 
 ### Compiling Your Classes
 
@@ -216,7 +253,7 @@ Create one `.sqf` file per class (e.g., `functions/Classes/Radar.sqf`, `function
 #include "SensorChannel.sqf"
 ```
 
-Invoke `MYMOD_fnc_compileClasses` during `XEH_preInit` (or `postInit` / `preInit` after `CFM_OOP` has loaded its functions and CBA event handler). Because `MYMOD` lists `"CFM_OOP"` in `requiredAddons[]`, CBA runs `CFM_OOP`'s `XEH_preInit` before `MYMOD`'s `XEH_preInit`.
+Invoke `MYMOD_fnc_compileClasses` during `XEH_preInit` (or `postInit` / `preInit` after `TAG_OOP` has loaded its functions and CBA event handler). Because `MYMOD` lists `"TAG_OOP"` in `requiredAddons[]`, CBA runs `TAG_OOP`'s `XEH_preInit` before `MYMOD`'s `XEH_preInit`.
 
 ```sqf
 // functions/XEH_preInit.sqf
@@ -262,9 +299,9 @@ PUBLIC LOCAL CLASS(MissionRegistry)
 CLASS_END
 ```
 
-> **Important distinction:** A "singleton" in `CFM_OOP` means *one instance per namespace/object*, not necessarily one per mission!
-> - If instantiated on `missionNamespace` (`NEW_INSTANCE`), it is a **mission-wide global singleton** (like CFM's `DbHandler` or `CameraManager`).
-> - If instantiated on game objects (`NEW_OBJINSTANCE`), each object gets **its own single instance** of that class (like CFM's `Operator` or `MonitorHost`).
+> **Important distinction:** A "singleton" in `TAG_OOP` means *one instance per namespace/object*, not necessarily one per mission!
+> - If instantiated on `missionNamespace` (`NEW_INSTANCE`), it is a **mission-wide global singleton** (e.g., a global `MissionRegistry` or `DbHandler`).
+> - If instantiated on game objects (`NEW_OBJINSTANCE`), each object gets **its own single instance** of that class (e.g., one `Radar` controller per vehicle).
 
 ### Self Alias & Variable Prefixing
 
@@ -277,7 +314,7 @@ SET_VARS_PREFIX("_rad");
 
 - **`SET_SELF_VAR("_alias")`** — Binds a readable local variable (e.g., `_vehicle`, `_monitor`, `_operator`) to the host `_namespace` inside every method of the class. If omitted, defaults to `"_namespace"`. Must be a valid local variable name string starting with `_`.
 - **`SET_VARS_PREFIX("_prefix")`** — Inserts a custom prefix between `<PREFX>` and `<fieldName>` when storing field variables on `_namespace`.
-  - **When to use it:** Whenever **two or more classes are attached to the same Arma object**. For example, CFM attaches `Monitor` (prefix `""`) and `DisplayHandler` (prefix `"_dh"`) to the exact same monitor object so fields like `_turnedOffLocal` or `_uiParams` never overwrite each other.
+  - **When to use it:** Whenever **two or more classes are attached to the same Arma object**. For example, attaching `Monitor` (prefix `""`) and `DisplayHandler` (prefix `"_dh"`) to the exact same monitor object ensures fields like `_turnedOffLocal` or `_uiParams` never overwrite each other.
 
 ### Fields, Defaults & Runtime Type Validation
 
@@ -322,7 +359,7 @@ PUBLIC METHOD("GetRange") {
 };
 ```
 
-- The `"Init"` method is **required** (or at least invoked unconditionally by `newInstance` — omitting `"Init"` triggers `EXCEPTION_METHOD_DONT_EXISTS`).
+- The `"Init"` method is **required** (it is invoked unconditionally by `newInstance` — omitting `"Init"` triggers `EXCEPTION_METHOD_DONT_EXISTS`).
 - Whatever `"Init"` returns becomes the return value of `NEW_INSTANCE` / `NEW_OBJINSTANCE` (for singletons) or the second element of `[_instanceId, _initResult]` (for multi-instance classes).
 - Methods can return any SQF value just like normal functions.
 
@@ -337,10 +374,10 @@ Inside any `METHOD(...)` block, the dispatcher automatically populates these loc
 | `_selfNamespace` | Namespace / Object | Alias for `_namespace`. |
 | `_selfObj` | Namespace / Object | Alias for `_namespace` (idiomatic when attached to an `Object`). |
 | `<SET_SELF_VAR>` | Namespace / Object | Your custom alias (e.g., `_vehicle`, `_monitor`) if configured via `SET_SELF_VAR`. |
-| `_instanceName` | `String` | Full internal instance key (e.g., `CFM_OOP_CLASS_MYMOD_Radar_instance_1`). |
+| `_instanceName` | `String` | Full internal instance key (e.g., `TAG_OOP_CLASS_MYMOD_Radar_instance_1`). |
 | `_instanceIndex` | `Number` | `-1` for singletons; 1-based integer (`1, 2, ...`) for multi-instance classes. |
 | `_className` | `String` | Short class name (e.g., `"Radar"`). |
-| `_classRegistryName` | `String` | Prefixed registry key (e.g., `"CFM_OOP_CLASS_MYMOD_Radar"`). |
+| `_classRegistryName` | `String` | Prefixed registry key (e.g., `"TAG_OOP_CLASS_MYMOD_Radar"`). |
 | `_varsPrefix` | `String` | The class's configured `SET_VARS_PREFIX` string. |
 | `_this` / `_thisArgs` | Any | Arguments passed into the method call. |
 | `_thisMethod` | `Code` | Compiled code block of the currently executing method. |
@@ -384,7 +421,7 @@ CLASS_END
 
 ### Supported Target Namespaces
 
-`CFM_OOP` accepts any of the following Arma 3 namespace types as the host `_namespace` (`IS_VALID_SELF_NAMESPACE`):
+`TAG_OOP` accepts any of the following Arma 3 namespace types as the host `_namespace` (`IS_VALID_SELF_NAMESPACE`):
 
 - `Object` (`objNull` type — vehicles, units, props, game logics, helipads, etc.)
 - `missionNamespace`
@@ -469,7 +506,7 @@ private _fov = ["GetFov", [], 0.75] CALL_OBJINSTANCE("SensorChannel", _instId, _
 ### Nested (`CALL_SELF`) Method Calls
 
 When Method A calls Method B on the **same class and same namespace** via `CALL_SELF`:
-- `CFM_OOP` detects `_parentCallerClass == _currentCalledClassName && _parentCallerNamespace == _currentCallerNamespace`.
+- `TAG_OOP` detects `_parentCallerClass == _currentCalledClassName && _parentCallerNamespace == _currentCallerNamespace`.
 - Any fields already loaded by Method A are **NOT** re-privatized or re-fetched from `_namespace`.
 - This means uncommitted local modifications made by Method A are visible to Method B (and vice versa) within the same call stack!
 - Any additional fields needed only by Method B are loaded freshly into Method B's scope.
@@ -478,7 +515,7 @@ When Method A calls Method B on the **same class and same namespace** via `CALL_
 
 ### Multiplayer Remote Execution
 
-Use `REMOTE_EXEC_OBJCLASS` (singletons) and `REMOTE_EXEC_OBJINSTANCE` (multi-instance) to invoke methods on remote machines over CBA's event system (`CFM_OOP_callClassInstance` via `CFM_EFL_fnc_remoteEvent`):
+Use `REMOTE_EXEC_OBJCLASS` (singletons) and `REMOTE_EXEC_OBJINSTANCE` (multi-instance) to invoke methods on remote machines over CBA's event system (`TAG_OOP_callClassInstance` via `TAG_EFL_fnc_remoteEvent`):
 
 ```sqf
 // Singleton (pass missionNamespace as _obj for global singletons)
@@ -492,14 +529,14 @@ Use `REMOTE_EXEC_OBJCLASS` (singletons) and `REMOTE_EXEC_OBJINSTANCE` (multi-ins
 
 | Value of `_remoteExecParams` | Executed Where | JIP? | Underlying Mechanism | Returns Value? |
 | :--- | :--- | :---: | :--- | :---: |
-| `false` *(default)* | Local machine only | No | Direct `CFM_OOP_fnc_callClassInstance` | **Yes** (synchronous) |
+| `false` *(default)* | Local machine only | No | Direct `TAG_OOP_fnc_callClassInstance` | **Yes** (synchronous) |
 | `true` | All machines (server + clients) | **Yes** | `CBA_fnc_globalEventJIP` | No (async) |
 | `[true, _jipIdOrObj]` | All machines (with explicit JIP ID string or JIP Object) | **Yes** | `CBA_fnc_globalEventJIP` | No (async) |
 | `[0]` or `[0, false]` | All machines (server + clients) | No | `CBA_fnc_globalEvent` | No (async) |
 | `[2]` or `[2, false]` | Server only | No | `CBA_fnc_serverEvent` | No (async) |
 | `[_clientOwnerId]` | Specific client ID (`Number`, e.g., `owner _unit`) | No | `CBA_fnc_ownerEvent` | No (async) |
 | `[_targetObj]` | Machine where `_targetObj` is local | No | `CBA_fnc_targetEvent` | No (async) |
-| `[[2, _owner1, _owner2]]` | Each target in the inner array | No | Loops `CFM_EFL_fnc_remoteEvent` per entry | No (async) |
+| `[[2, _owner1, _owner2]]` | Each target in the inner array | No | Loops `TAG_EFL_fnc_remoteEvent` per entry | No (async) |
 
 Example — notify only active viewers and the server without JIP:
 
@@ -607,7 +644,7 @@ You can remove a field from the selective save map with `DONT_SAVE_VAR(_field)`.
 
 In standard SQF, `params ["_range"]` automatically declares `_range` as a **brand-new `private` variable** in the current scope, **shadowing and severing** the auto-loaded class field `_range`! Even worse, if you didn't pass an argument, `params` resets it to `nil` or the param default, and `SAVE_VARS` will save the shadowed value or miss changes depending on scope nesting.
 
-`CFM_OOP` solves this with **`NP_PARAMS`** (Non-Private Params):
+`TAG_OOP` solves this with **`NP_PARAMS`** (Non-Private Params):
 - For every variable name that **already exists** in scope (i.e., your auto-loaded class fields), `NP_PARAMS` assigns directly into it without re-privatizing it.
 - For any variable name that is `isNil` (i.e., temporary constructor-only parameters that are not fields), `NP_PARAMS` automatically calls `private` on it so it never leaks to outer scopes.
 
@@ -644,7 +681,7 @@ private _r = SOIVAR(_vehicle, "Radar", _range, 500);
 // Declare a NEW private local variable with the same name as the field:
 PR_SOIVAR_S(_vehicle, "Radar", _range, 500);
 
-// Assign into an EXISTING variable (e.g., copying a field from Operator into Turret's own _range field):
+// Assign into an EXISTING variable (e.g., copying a field from one class into another class's field):
 SOIVAR_S(_vehicle, "Radar", _range, 500);
 ```
 
@@ -665,10 +702,10 @@ OIVAR_S(_vehicle, "SensorChannel", _fov, _instId, 0.75);
 
 ```sqf
 // Read field (works across addons by passing the owning addon's PREFX as 6th arg):
-private _val = [_namespace, "Radar", "_range", 500, -1, "MYMOD"] call CFM_OOP_fnc_getVar;
+private _val = [_namespace, "Radar", "_range", 500, -1, "MYMOD"] call TAG_OOP_fnc_getVar;
 
 // Write field directly:
-[_namespace, "Radar", "_range", 1200, true, -1, "MYMOD"] call CFM_OOP_fnc_setVar;
+[_namespace, "Radar", "_range", 1200, true, -1, "MYMOD"] call TAG_OOP_fnc_setVar;
 ```
 
 > **Cross-addon tip:** Macros like `CALL_OBJCLASS`, `SOIVAR`, and `OIVAR` inject `PREFIX_VAR` (`_ADDON_PREFX = SPREFX`), which resolves to the **calling** addon's `PREFX`. If Mod B wants to interact with Mod A's classes, Mod A should publish standard `MYMOD_fnc_*` wrapper functions (see [Example 3](#example-3-multi-instance-class--functional-api-facade)) rather than expecting Mod B to invoke raw OOP macros.
@@ -679,7 +716,7 @@ private _val = [_namespace, "Radar", "_range", 500, -1, "MYMOD"] call CFM_OOP_fn
 
 ### Example 1: Global Singleton Service (`missionNamespace`)
 
-A mission-wide registry tracking all active radar vehicles (similar to CFM's `DbHandler`).
+A mission-wide registry tracking all active radar vehicles.
 
 ```sqf
 // functions/Classes/MissionRegistry.sqf
@@ -819,7 +856,7 @@ private _isOn = SOIVAR(_veh, "Radar", _active, false);
 
 ### Example 3: Multi-Instance Class + Functional API Facade
 
-A `SensorChannel` class where a single vehicle can host **multiple independent channels** (e.g., Channel 1 = Daylight Optics, Channel 2 = Thermal Turret), exposed through clean functional wrappers (`MYMOD_fnc_*`) — the exact architectural pattern used in CFM's `Monitor`, `DisplayHandler`, and `Turret` classes.
+A `SensorChannel` class where a single vehicle can host **multiple independent channels** (e.g., Channel 1 = Daylight Optics, Channel 2 = Thermal Turret), exposed through clean functional wrappers (`MYMOD_fnc_*`) — ideal for complex multi-component entities such as vehicle sensors, turrets, or multi-screen monitors.
 
 ```sqf
 // functions/Classes/SensorChannel.sqf
@@ -902,14 +939,14 @@ if (isNull _host || {_channelId < 1}) exitWith {-1};
 
 ## 7. Pros & Cons (Honest Engineering Trade-Offs)
 
-Choosing an architecture in SQF is always about matching the tool to the workload. Below is a candid engineering breakdown based directly on `CFM_OOP`'s implementation.
+Choosing an architecture in SQF is always about matching the tool to the workload. Below is a candid engineering breakdown based directly on `TAG_OOP`'s implementation.
 
 ### Advantages (Pros)
 
 1. **Native Arma 3 Entity Binding (Zero External GC):**
    Instances live directly on Arma Objects, Groups, Displays, Controls, or `missionNamespace`. When an object is deleted, its state disappears with it — no leaked global tables or background cleanup sweeps needed for deleted vehicles/units.
 2. **True Multi-Instance Composition on a Single Object:**
-   Using `SET_VARS_PREFIX` + auto-incremented `_instanceIndex`, a single vehicle or monitor object can simultaneously host multiple classes (e.g., `MonitorHost` + `Monitor` + `DisplayHandler`) and multiple instances of each without variable collisions.
+   Using `SET_VARS_PREFIX` + auto-incremented `_instanceIndex`, a single vehicle or prop can simultaneously host multiple classes (e.g., `MonitorHost` + `Monitor` + `DisplayHandler`) and multiple instances of each without variable collisions.
 3. **Selective Field Loading (Compile-Time Analysis):**
    Methods only load and validate the fields they actually reference rather than copying an entire object's field table on every call.
 4. **Built-In Runtime Type Safety (With Escape Hatch):**
@@ -928,7 +965,7 @@ Choosing an architecture in SQF is always about matching the tool to the workloa
 ### Limitations, Costs & Caveats (Cons)
 
 1. **Runtime `call compile` Overhead — Unsuitable for Per-Frame Hot Paths:**
-   Inside `CFM_OOP_fnc_callClassInstance`:
+   Inside `TAG_OOP_fnc_callClassInstance`:
    - **Every loaded field** executes `call compile (format [...])` once on method entry.
    - A custom `SET_SELF_VAR` executes an additional `call compile`.
    - `NP_PARAMS` executes `call compile` once per parameter.
@@ -937,7 +974,7 @@ Choosing an architecture in SQF is always about matching the tool to the workloa
    **Impact:** Totally negligible for user actions, UI events, initialization, and state changes (tens of calls per second), **but far too heavy for `EachFrame` / `Draw3D` loops or tight `forEach` iterations over hundreds of objects**. Always read variables directly via `getVariable` macros inside per-frame loops (see [Section 8](#8-performance-guidelines--best-practices)).
 
 2. **No Inheritance, Interfaces, or Polymorphism:**
-   `CFM_OOP` is a **flat, composition-only** class system. There is no `EXTENDS`, no `SUPER`, no abstract base classes, and no dynamic method overriding. Reuse is achieved via composition (attaching multiple classes to the same object or holding references to helper instances) and functional utilities.
+   `TAG_OOP` is a **flat, composition-only** class system. There is no `EXTENDS`, no `SUPER`, no abstract base classes, and no dynamic method overriding. Reuse is achieved via composition (attaching multiple classes to the same object or holding references to helper instances) and functional utilities.
 
 3. **No Built-In Destructor / Automatic Instance Deletion:**
    There is no `DELETE_INSTANCE` macro. If you dynamically create and destroy many multi-instance objects on the *same* persistent entity (like `missionNamespace` or a permanent base object), you must write a manual `Deinit` method to reset fields and clean up instance metadata/IDs yourself.
@@ -967,26 +1004,26 @@ Choosing an architecture in SQF is always about matching the tool to the workloa
    - **`SET_SELFSVARG` typo:** Expands to `SET_SELFVART(name, true)` instead of `SET_SELFSVART(name, true)`. Use `SET_SELFSVART(name, true)`.
    - **`SELFVAR(name)` mismatch:** Expands to `name = GET_SELFVAR(name); name` where LHS needs an identifier and RHS needs a string. Use `_x = GET_SELFVAR("_x");`.
    - **Custom `_globalNamespace` limitation:** While `newInstance` accepts a `_globalNamespace` parameter (`uiNamespace`, `parsingNamespace`, etc.), `callClassInstance` resolves compiled methods from `OOP_GLOBAL_NAMESPACE` (hardcoded to `missionNamespace`). Keep `_globalNamespace` at its default `missionNamespace`.
-   - **Preprocessor commas in macro args:** Because SQF preprocessor macros split arguments on raw commas, use `CFM_EFL`'s `I` macro (defined as `#define I ,`) if passing array literals inside nested macro arguments.
-   - **External dependency footprint:** Adopting `CFM_OOP` requires shipping/depending on both `CFM_OOP` and `CFM_EFL` alongside `CBA_A3`.
+   - **Preprocessor commas in macro args:** Because SQF preprocessor macros split arguments on raw commas, use `TAG_EFL`'s `I` macro (defined as `#define I ,`) if passing array literals inside nested macro arguments.
+   - **External dependency footprint:** Adopting `TAG_OOP` requires shipping/depending on both `TAG_OOP` and `TAG_EFL` alongside `CBA_A3`.
 
 ---
 
 ## 8. Performance Guidelines & Best Practices
 
-### The Hybrid Pattern (How CFM Uses OOP in Production)
+### The Hybrid Pattern (Recommended Production Architecture)
 
-The most effective way to use `CFM_OOP` in a real Arma 3 mod is a **three-layer architecture**:
+The most effective way to use `TAG_OOP` in a real Arma 3 mod is a **three-layer architecture**:
 
 | Layer | Responsibility | Implementation Style | Frequency |
 | :--- | :--- | :--- | :--- |
 | **1. Public Facade (`MYMOD_fnc_*`)** | External API for mission scripts, Eden modules, UI actions, other mods | Standard SQF functions calling OOP macros | Event-driven |
-| **2. Domain Model (`Classes/*.sqf`)** | State transitions, lifecycle, validation, MP sync, business logic | `CFM_OOP` classes & methods | Low–medium frequency |
+| **2. Domain Model (`Classes/*.sqf`)** | State transitions, lifecycle, validation, MP sync, business logic | `TAG_OOP` classes & methods | Low–medium frequency |
 | **3. Hot-Path Loops (`EachFrame` / `Draw3D`)** | Camera updates, HUD rendering, distance checks, per-frame polling | Direct `getVariable` macros matching OOP field names (`<PREFX><varsPrefix><fieldName>_<instId>`, e.g., `MYMOD_ch_fov_1`) | 60+ Hz |
 
 ### Practical Checklist
 
-- **Keep hot paths OOP-free:** Never invoke `CALL_OBJCLASS` or `CALL_OBJINSTANCE` inside `addMissionEventHandler ["EachFrame", ...]` or `Draw3D`. Read the underlying namespace variable directly with a macro (e.g., `MON_GVAR` / `TURR_GVAR` in CFM).
+- **Keep hot paths OOP-free:** Never invoke `CALL_OBJCLASS` or `CALL_OBJINSTANCE` inside `addMissionEventHandler ["EachFrame", ...]` or `Draw3D`. Read the underlying namespace variable directly with a macro (like `CH_GVAR` shown in [Example 3](#example-3-multi-instance-class--functional-api-facade)).
 - **Use distinctive field names:** Avoid `_id`, `_pos`, `_dir`, `_obj`, `_val`, `_var`. Prefer `_turretIndex`, `_camPos`, `_radarDir`, `_monitorObj` to prevent substring false positives in `_methodSelfFields`.
 - **Always set `SET_VARS_PREFIX` when sharing host objects:** If an object can ever hold more than one class, give each class a short unique prefix (`"_dh"`, `"_rad"`, `"_turret"`).
 - **Initialize mutable collections in `"Init"`:** Explicitly assign `_myArr = [];` / `_myMap = createHashMap;` and save them during `"Init"`.
@@ -999,12 +1036,12 @@ The most effective way to use `CFM_OOP` in a real Arma 3 mod is a **three-layer 
 
 ## 9. Debugging, Caching & Exception Reference
 
-### Exception Codes (`CFM_OOP_fnc_raiseException`)
+### Exception Codes (`TAG_OOP_fnc_raiseException`)
 
-When `CFM_OOP` encounters an invalid call or broken class definition, it logs a formatted diagnostic line to the RPT via `DLOG` containing the error ID, namespace, instance name, method name, arguments, and parent caller class/method stack:
+When `TAG_OOP` encounters an invalid call or broken class definition, it logs a formatted diagnostic line to the RPT via `DLOG` containing the error ID, namespace, instance name, method name, arguments, and parent caller class/method stack:
 
 ```text
-[DLOG:CFM_OOP]  ... :: CFM_OOP EXCEPTION: 5 | DATA : _namespace: ...; _instanceName: ...; _methodName: ...; _parentCallerClass: ...; _parentCallerMethodName: ...
+[DLOG:TAG_OOP]  ... :: TAG_OOP EXCEPTION: 5 | DATA : _namespace: ...; _instanceName: ...; _methodName: ...; _parentCallerClass: ...; _parentCallerMethodName: ...
 ```
 
 | Code | Constant | Cause & Fix |
@@ -1020,17 +1057,17 @@ When `CFM_OOP` encounters an invalid call or broken class definition, it logs a 
 
 ### Managing the Class Cache During Development
 
-In packed `FINAL` builds, `CFM_OOP_cacheClasses` defaults to `true` in `parsingNamespace`. If you hot-reload scripts in the Eden Editor or Debug Console and want classes to recompile cleanly:
+In packed `FINAL` builds, `TAG_OOP_cacheClasses` defaults to `true` in `parsingNamespace`. If you hot-reload scripts in the Eden Editor or Debug Console and want classes to recompile cleanly:
 
 ```sqf
 // Disable class caching for the current Arma 3 session:
-parsingNamespace setVariable ["CFM_OOP_cacheClasses", false];
+parsingNamespace setVariable ["TAG_OOP_cacheClasses", false];
 
 // Clear the entire class cache:
-[] call CFM_OOP_fnc_clearClassesCache;
+[] call TAG_OOP_fnc_clearClassesCache;
 
 // Or clear a single class from the cache (using your addon's PREFX or full registry name):
-["CFM_OOP_CLASS_MYMOD_Radar"] call CFM_OOP_fnc_clearClassesCache;
+["TAG_OOP_CLASS_MYMOD_Radar"] call TAG_OOP_fnc_clearClassesCache;
 
 // Re-run your class compiler:
 call MYMOD_fnc_compileClasses;
@@ -1039,14 +1076,14 @@ call MYMOD_fnc_compileClasses;
 To force a restore of all cached classes manually into `missionNamespace`:
 
 ```sqf
-call CFM_OOP_fnc_restoreAllCachedClasses;
+call TAG_OOP_fnc_restoreAllCachedClasses;
 ```
 
 ### Build Flags (`OOP/includes/options.hpp`)
 
 | Flag | Purpose |
 | :--- | :--- |
-| `FINAL` | Enables `compileFinal` on OOP core functions and defaults `CFM_OOP_cacheClasses` to `true`. |
-| `DEV` | Switches includes to local mission-folder development paths instead of packed `\z\cfm\addons\...` paths; disables class caching by default. |
+| `FINAL` | Enables `compileFinal` on OOP core functions and defaults `TAG_OOP_cacheClasses` to `true`. |
+| `DEV` | Switches includes to local mission-folder development paths instead of packed `\z\tag\addons\...` paths; disables class caching by default. |
 | `ADDON` | Marks addon build mode. |
-| `DIAG_NET` | Enables `CFM_EFL` network diagnostics macros (`testsMacros.hpp`). |
+| `DIAG_NET` | Enables `TAG_EFL` network diagnostics macros (`testsMacros.hpp`). |
