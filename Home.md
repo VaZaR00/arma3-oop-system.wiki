@@ -256,8 +256,29 @@ PUBLIC LOCAL CLASS(MissionRegistry)
 CLASS_END
 ```
 
+#### Persistent Namespace Classes (`parsingNamespace` / `uiNamespace` / `XEH_preStart`)
+
+To define classes that **persist across mission restarts** and work directly from `XEH_preStart`, Main Menu UI, or 3DEN Editor without being wiped when `missionNamespace` resets:
+
+```sqf
+PARS_SINGLETON_CLASS(ConfigCache)   // registers class in parsingNamespace
+    // ...
+CLASS_END
+
+UI_SINGLETON_CLASS(HudThemeManager)    // registers class in uiNamespace
+    // ...
+CLASS_END
+
+// Multi-instance variants: PARS_CLASS(Name), UI_CLASS(Name)
+// Or inside any CLASS(...) body: SET_CLASS_NAMESPACE(parsingNamespace);
+```
+
+- Classes registered in `parsingNamespace` or `uiNamespace` are found **automatically** by `NEW_OBJINSTANCE`, `CALL_OBJCLASS`, `CALL_OBJINSTANCE`, `DELETE_*`, `SOIVAR`, and `OIVAR` via automatic lookup fallback (`preferred` → `parsingNamespace` → `uiNamespace` → `missionNamespace`).
+- You can compile `PARS_CLASS` / `UI_CLASS` once in `XEH_preStart` and instantiate them onto `parsingNamespace`, `uiNamespace`, UI `Display`/`Control`s, or mission `Object`s!
+
 > **Important distinction:** A "singleton" in `TAG_OOP` means *one instance per namespace/object*, not necessarily one per mission!
-> - If instantiated on `missionNamespace` (`NEW_INSTANCE`), it is a **mission-wide global singleton** (e.g., a global `MissionRegistry` or `DbHandler`).
+> - If instantiated on `missionNamespace` (`NEW_INSTANCE`), it is a **mission-wide global singleton** (e.g., `DbHandler`).
+> - If instantiated on `parsingNamespace` / `uiNamespace` (`NEW_PARS_INSTANCE` / `NEW_UI_INSTANCE`), it is a **session-wide persistent singleton** that survives mission restarts and works right from `XEH_preStart`.
 > - If instantiated on game objects (`NEW_OBJINSTANCE`), each object gets **its own single instance** of that class (e.g., one `Radar` controller per vehicle).
 
 ### Self Alias & Variable Prefixing
@@ -372,20 +393,16 @@ Inside any `METHOD(...)` block, the dispatcher automatically populates these loc
 
 `TAG_OOP` accepts any of the following Arma 3 namespace types as the host `_namespace` (`IS_VALID_SELF_NAMESPACE`):
 
-- `Object` (`objNull` type — vehicles, units, props, game logics, helipads, etc.)
-- `missionNamespace`
-- `Group` (`grpNull` type)
-- `Location` (`locationNull` type)
-- `Display` (`displayNull` type)
-- `Control` (`controlNull` type)
-- `TeamMember` (`teamMemberNull` type)
-- `Task` (`taskNull` type)
+- **Network-capable namespaces (3-arg `setVariable`):** `Object`, `missionNamespace`, `Group`, `Location`, `TeamMember`, `Task`
+- **Local-only / persistent namespaces (auto 2-arg `setVariable`):** `parsingNamespace`, `uiNamespace`, `profileNamespace`, `localNamespace`, `Display`, `Control`
+
+`TAG_OOP` automatically detects local-only namespaces (`IS_LOCAL_ONLY_NAMESPACE`) across `newInstance`, `deleteInstance`, `SET_SELFVAR*`, `SAVE_VARS` / `SAVE_VAR`, `setVar`, and `pushBackNet` — always using Arma's 2-argument `setVariable [name, val]` and suppressing network replication so `uiNamespace`, `parsingNamespace`, `Display`, and `Control` never throw `setVariable` argument-count errors.
 
 ### Instantiation Macros & Return Values
 
 | Macro | Target Namespace | Sync (`_global`) | Scheduled? | Input `_this` |
 | :--- | :--- | :---: | :---: | :--- |
-| `NEW_OBJINSTANCE("Class")` | `_obj` | `false` (local) | `call` | `[_obj, _initArgs, _def]` |
+| `NEW_OBJINSTANCE("Class")` | `_obj` / any namespace | `false` (local) | `call` | `[_obj, _initArgs, _def]` |
 | `NEW_OBJINSTANCE_GLOBAL("Class", _global)` | `_obj` | `_global` (`true`/`false`) | `call` | `[_obj, _initArgs, _def]` |
 | `SPAWN_NEW_OBJINSTANCE("Class")` | `_obj` | `false` | `spawn` | `[_obj, _initArgs, _def]` |
 | `SPAWN_NEW_OBJINSTANCE_GLOBAL("Class", _global)` | `_obj` | `_global` | `spawn` | `[_obj, _initArgs, _def]` |
@@ -393,6 +410,8 @@ Inside any `METHOD(...)` block, the dispatcher automatically populates these loc
 | `NEW_INSTANCE_GLOBAL("Class", _global)` | `missionNamespace` | `_global` | `call` | `[_initArgs, _def]` |
 | `SPAWN_NEW_INSTANCE("Class")` | `missionNamespace` | `false` | `spawn` | `[_initArgs, _def]` |
 | `SPAWN_NEW_INSTANCE_GLOBAL("Class", _global)` | `missionNamespace` | `_global` | `spawn` | `[_initArgs, _def]` |
+| `NEW_PARS_INSTANCE("Class")` | `parsingNamespace` | local (2-arg) | `call` | `[_initArgs, _def]` |
+| `NEW_UI_INSTANCE("Class")` | `uiNamespace` | local (2-arg) | `call` | `[_initArgs, _def]` |
 
 #### Return Values
 - **Singleton class:** Returns the result of `"Init"` directly (or `_def` if `"Init"` returns `nil`).
@@ -421,6 +440,8 @@ When tearing down an instance on a persistent entity (such as `missionNamespace`
 | `DELETE_OBJINSTANCE_GLOBAL("Class", _instId, _obj, _global)` | Multi-instance | `_global` | `[_callDeinit, _deinitArgs]` |
 | `DELETE_INSTANCE("Class")` | `missionNamespace` singleton | `false` | `[_callDeinit, _deinitArgs]` |
 | `DELETE_INSTANCE_GLOBAL("Class", _global)` | `missionNamespace` singleton | `_global` | `[_callDeinit, _deinitArgs]` |
+| `DELETE_PARS_INSTANCE("Class")` | `parsingNamespace` singleton | local (2-arg) | `[_callDeinit, _deinitArgs]` |
+| `DELETE_UI_INSTANCE("Class")` | `uiNamespace` singleton | local (2-arg) | `[_callDeinit, _deinitArgs]` |
 
 What `DELETE_*` (`TAG_OOP_fnc_deleteInstance`) does:
 1. If `_callDeinit` is `true` *(default)* and the class defines `METHOD("Deinit")`, invokes `"Deinit"` with `_deinitArgs`.
@@ -460,6 +481,14 @@ private _hndl = ["RunCleanup", []] SPAWN_CLASS("MissionRegistry");
 
 // Direct field-read shortcut also works on global singletons:
 private _count = ["_registeredCount", 0] CALL_CLASS("MissionRegistry");
+```
+
+#### From Outside — Persistent Namespace Singletons (`parsingNamespace` / `uiNamespace`)
+
+```sqf
+private _val = ["Get", ["version"]] CALL_PARS_CLASS("ConfigCache");
+private _col = ["GetColor", ["primary"]] CALL_UI_CLASS("HudThemeManager");
+// Also available: SPAWN_PARS_CLASS("Name"), SPAWN_UI_CLASS("Name")
 ```
 
 #### From Outside — Object-Attached Singletons
@@ -617,7 +646,7 @@ In standard SQF, `params ["_range"]` automatically declares `_range` as a **bran
 `TAG_OOP` solves this with **`NP_PARAMS`** (Non-Private Params):
 - For every variable name that **already exists** in scope (your auto-loaded class fields), `NP_PARAMS` assigns directly into it without re-privatizing it.
 - For any variable name that is `isNil` (temporary constructor-only parameters that are not fields), `NP_PARAMS` automatically calls `private` on it so it never leaks to outer scopes.
-- `TAG_OOP_fnc_nonPrivateParams` **caches** the compiled assignment block in `missionNamespace` (`TAG_OOP_npParamsCache`) keyed by parameter-name signature — **1 `compile` once per mission per signature, 0 `compile` thereafter**.
+- `TAG_OOP_fnc_nonPrivateParams` **caches** the compiled assignment block in `parsingNamespace` (`TAG_OOP_npParamsCache`) keyed by parameter-name signature — **1 `compile` once per Arma 3 session per signature, 0 `compile` thereafter** (works in `XEH_preStart` and survives mission restarts).
 
 ```sqf
 PRIVATE SERVER METHOD("Init") {
