@@ -3,7 +3,7 @@
 **SQF OOP (`TAG_OOP`)** is a lightweight, namespace-backed Object-Oriented Programming macro DSL and runtime for Arma 3 SQF. Originally built to power the **Camera Feed Monitors** addon, it is structured as an independent, tag-agnostic module (`TAG_OOP`) that any Arma 3 mod or mission developer can adopt to organize complex stateful, multiplayer-aware SQF systems into clean classes, instances, fields, and methods.
 
 > **Target audience:** Arma 3 SQF developers and mod authors evaluating or integrating `TAG_OOP` into their own projects.  
-> **Dependencies:** `CBA_A3` (`cba_common`), `A3_Functions_F`, and `TAG_EFL` ([Extended Function Library](https://github.com/VaZaR00/arma3-extended-functions-library)).
+> **Dependencies:** `CBA_A3` (`cba_common`), `A3_Functions_F`, and `TAG_EFL` ([Extended Function Library](https://github.com/VaZaR00/arma3-extended-functions-library)) — *see [Section 10](#10-removing-the-tag_efl-dependency-standalone-mode) if you want to strip out `TAG_EFL` and run `TAG_OOP` standalone with only `CBA_A3`.*
 
 > **Note on `TAG`:** The OOP and EFL addons do **not** require a fixed prefix — the addon tag can be **anything you choose** (configured via `PREFX`, `OOP_PREFX`, `EFL_PREFX`, and `ADDON_PATH` in `OOP/includes/main.hpp`, `OOP/config.cpp`, and `EFL/includes/main.hpp`).  
 > Throughout this guide, **`TAG`** (e.g., `TAG_OOP`, `TAG_EFL`, `\z\tag\addons\tag_oop\...`) is used as a placeholder for that addon prefix. Replace `TAG` with whatever tag your OOP and EFL PBOs are built with (for example, `MYTAG_OOP` / `MYTAG_EFL`, or `CFM_OOP` / `CFM_EFL` if depending on an existing build). Consumer mod examples use `MYMOD` as their own `PREFX`; if you bundle OOP and EFL under your own mod's tag, `TAG` and `MYMOD` will simply be the same prefix.
@@ -50,6 +50,13 @@
    - [Limitations, Costs & Caveats (Cons)](#limitations-costs--caveats-cons)
 8. [Performance Guidelines & Best Practices](#8-performance-guidelines--best-practices)
 9. [Debugging, Caching & Exception Reference](#9-debugging-caching--exception-reference)
+10. [Removing the `TAG_EFL` Dependency (Standalone Mode)](#10-removing-the-tag_efl-dependency-standalone-mode)
+    - [What `TAG_OOP` Actually Uses From `TAG_EFL`](#what-tag_oop-actually-uses-from-tag_efl)
+    - [Step 1: Remove `TAG_EFL` From Config & Headers](#step-1-remove-tag_efl-from-config--headers)
+    - [Step 2: Add a Minimal `standaloneMacros.hpp`](#step-2-add-a-minimal-standalonemacroshpp)
+    - [Step 3: Inline the Function Loader in `XEH_prep.sqf`](#step-3-inline-the-function-loader-in-xeh_prepsqf)
+    - [Step 4: Replace `RemoteEvent` and `pushBackNet` in `fn_compile.sqf`](#step-4-replace-remoteevent-and-pushbacknet-in-fn_compilesqf)
+    - [Step 5: Update Consumer Addons](#step-5-update-consumer-addons)
 
 ---
 
@@ -1005,7 +1012,7 @@ Choosing an architecture in SQF is always about matching the tool to the workloa
    - **`SELFVAR(name)` mismatch:** Expands to `name = GET_SELFVAR(name); name` where LHS needs an identifier and RHS needs a string. Use `_x = GET_SELFVAR("_x");`.
    - **Custom `_globalNamespace` limitation:** While `newInstance` accepts a `_globalNamespace` parameter (`uiNamespace`, `parsingNamespace`, etc.), `callClassInstance` resolves compiled methods from `OOP_GLOBAL_NAMESPACE` (hardcoded to `missionNamespace`). Keep `_globalNamespace` at its default `missionNamespace`.
    - **Preprocessor commas in macro args:** Because SQF preprocessor macros split arguments on raw commas, use `TAG_EFL`'s `I` macro (defined as `#define I ,`) if passing array literals inside nested macro arguments.
-   - **External dependency footprint:** Adopting `TAG_OOP` requires shipping/depending on both `TAG_OOP` and `TAG_EFL` alongside `CBA_A3`.
+   - **External dependency footprint:** Out of the box, `TAG_OOP` depends on `TAG_EFL` alongside `CBA_A3`. However, the coupling to `TAG_EFL` is very small and can be removed completely in ~100 lines (see [Section 10](#10-removing-the-tag_efl-dependency-standalone-mode)).
 
 ---
 
@@ -1087,3 +1094,274 @@ call TAG_OOP_fnc_restoreAllCachedClasses;
 | `DEV` | Switches includes to local mission-folder development paths instead of packed `\z\tag\addons\...` paths; disables class caching by default. |
 | `ADDON` | Marks addon build mode. |
 | `DIAG_NET` | Enables `TAG_EFL` network diagnostics macros (`testsMacros.hpp`). |
+
+
+---
+
+## 10. Removing the `TAG_EFL` Dependency (Standalone Mode)
+
+If you want to use `TAG_OOP` in a project without shipping or depending on `TAG_EFL` ([Extended Function Library](https://github.com/VaZaR00/arma3-extended-functions-library)), you can decouple it completely in just a few minutes. After removing `TAG_EFL`, **`TAG_OOP` depends only on `CBA_A3` (`cba_common`) and `A3_Functions_F`**, with **zero loss of OOP functionality**.
+
+### What `TAG_OOP` Actually Uses From `TAG_EFL`
+
+The coupling between `TAG_OOP` and `TAG_EFL` is limited to four small areas:
+
+| Category | EFL Files / Symbols Used | Purpose in `TAG_OOP` |
+| :--- | :--- | :--- |
+| **1. Config & includes** | `"TAG_EFL"` in `config.cpp`, `EFL_PREFX`, `EFL_FUNC`, `defines.hpp` | Addon dependency & include chain |
+| **2. Utility macros** | ~20 short macros from `EFL/includes/defines/generic.hpp` | Stringification (`STR`, `SPREFX`), nil-safety (`_NIL`, `IF_NIL`, `NIL_DEF`), XEH paths, and RPT logging (`DLOG`, `VARS_STR`) |
+| **3. Function loader** | `EFL/functions/fnc_prepFunc.sqf` + `COMPILE_FINAL.sqf` (~50 lines total) | Compiles `fn_initCBAEvents.sqf` and `compileFinal`s `CFUNC(...)` functions in `XEH_prep.sqf` |
+| **4. Runtime helpers** | `EFL_fnc_remoteEvent` and `EFL_fnc_pushBackNet` *(only 2 functions!)* | Routes `REMOTE_EXEC_OBJ*` via CBA events and appends instance IDs/names to tracking arrays |
+
+> **Note:** `fn_compile.sqf` also declares `CFUNC(RemoteExec)` and `CFUNC(pushBackGlobal)` pass-through wrappers, but neither is called internally anywhere in `TAG_OOP`.
+
+---
+
+### Step 1: Remove `TAG_EFL` From Config & Headers
+
+1. **`OOP/config.cpp`** — remove `"TAG_EFL"` from `requiredAddons[]`:
+   ```cpp
+   requiredAddons[] = {
+       "cba_common",
+       "A3_Functions_F"
+   };
+   ```
+2. **`OOP/includes/main.hpp`** — remove `#define EFL_PREFX TAG_EFL`:
+   ```cpp
+   #define PREFX TAG_OOP
+   #define OOP_PREFX PREFX
+
+   #define ADDON_PATH z\tag\addons\##PREFX##\functions
+   #ifdef DEV
+   #define ADDON_PATH mods\OOP_proj\OOP\functions
+   #endif
+   ```
+3. **`OOP/includes/defines.hpp`** — replace the EFL `#include` block with your new local macro header (created in Step 2):
+   ```cpp
+   #include "options.hpp"
+   #include "standaloneMacros.hpp"
+   #include "main.hpp"
+   #include "classDefines.hpp"
+   ```
+4. **`OOP/functions/modDefines.hpp`** — remove `#define EFL_FUNC(f) TRIPLE(EFL_PREFX,_fnc_,f)`.
+
+---
+
+### Step 2: Add a Minimal `standaloneMacros.hpp`
+
+Create `OOP/includes/standaloneMacros.hpp` containing only the ~20 base macros actually referenced by `TAG_OOP` and `classDefines.hpp`:
+
+```cpp
+// OOP/includes/standaloneMacros.hpp
+
+// Token & prefix helpers
+#define STR(s) #s
+#define DOUBLE(a,b) a##b
+#define TRIPLE(a,b,c) a##b##c
+#define I ,
+
+#define SPREFX STR(PREFX)
+#define PREF_ PREFX##_
+#define SPREF_ STR(PREF_)
+#define PREF_FNC PREFX##_fnc_
+#define FUNC(f) PREF_FNC##f
+#define SFUNC_NAME(name) (STR(PREF_FNC) + name)
+#define VAR_PREFIX (if (isNil "_ADDON_PREFX") then {SPREFX} else {_ADDON_PREFX})
+
+// XEH & CfgFunctions path helpers
+#define FUNC_PATH_JOIN(path) ADDON_PATH\##path
+#define FUNC_PATH(path) STR(FUNC_PATH_JOIN(path))
+#define CALL_FUNC_XEH(f) STR(call compileScript ['FUNC_PATH_JOIN(f)'])
+#define DO_FUNC_RECOMPILE recompile = 1;
+#define FUNC_PRE_START preStart = 1;
+
+// Function collector macro (used with FINAL compilation in XEH_prep.sqf)
+#define CFUNC(f) _cFuncs pushBack [STR(DOUBLE(_,f)), STR(FUNC(f))]; private DOUBLE(_,f)
+
+// Nil-safety helpers
+#define _NIL(var) (if !(isNil STR(var)) then {var})
+#define IF_NIL(v, d) (if (isNil STR(v)) then {d} else {v})
+#define NIL_DEF _NIL(_def)
+
+// Diagnostic logging (used in raiseException)
+#define VARS_STR call { \
+    if !(_this isEqualType []) then {_this = ["", _this]}; \
+    params ["_txt", ["_varstr", ""]]; \
+    if (_varstr isEqualTo "") then {_varstr = _txt}; \
+    private _ar = _varstr splitString (",;.     " + endl); \
+    private _arvs = _ar apply { \
+        private _val = call compile format ["if !(isNil '%1') then {%1}", _x]; \
+        if (isNil "_val") then {""} else {format ["%1: %2", _x, _val]} \
+    }; \
+    _txt + "  :  " + (_arvs joinString "; ") \
+}
+#define DLOG call {diag_log text format ["[DLOG:%3] %2 :: %1", _this, serverTime, SPREFX]}
+```
+
+---
+
+### Step 3: Inline the Function Loader in `XEH_prep.sqf`
+
+`OOP/functions/XEH_prep.sqf` only includes `fnc_prepFunc.sqf` and `COMPILE_FINAL.sqf` from EFL to compile `fn_initCBAEvents.sqf` and finalize the `CFUNC(...)` entries in `fn_compile.sqf`. Replace `OOP/functions/XEH_prep.sqf` with this self-contained version:
+
+```sqf
+// OOP/functions/XEH_prep.sqf
+#include "defines.hpp"
+
+#define FOLDER_PATH(path) _path = STR(path);
+#define PREP(name) [STR(name), _path] call _compileFunc;
+
+#ifdef FINAL
+    #define COMPILE_C compileFinal
+#else
+    #define COMPILE_C compile
+#endif
+
+private _cFuncs = [];
+private _path = "";
+
+private _compileFunc = {
+    params ["_name", ["_folderPath", ""]];
+    if (_folderPath != "") then {_folderPath = _folderPath + "\";};
+
+    private _funcName = SFUNC_NAME(_name);
+
+    #ifdef FINAL
+        private _cached = uiNamespace getVariable _funcName;
+        if !(isNil "_cached") exitWith {
+            missionNamespace setVariable [_funcName, _cached];
+        };
+    #endif
+
+    private _funcPath = format ["%1\%2fn_%3.sqf", STR(ADDON_PATH), _folderPath, _name];
+    private _scriptStr = preprocessFileLineNumbers _funcPath;
+    private _funcStr = format [
+        "private _fnc_scriptNameParent = if (isNil '_fnc_scriptName') then {'%1'} else {_fnc_scriptName}; private _fnc_scriptName = '%1'; scriptName _fnc_scriptName; %2",
+        _funcName,
+        _scriptStr
+    ];
+    private _compiled = COMPILE_C _funcStr;
+
+    missionNamespace setVariable [_funcName, _compiled];
+    uiNamespace setVariable [_funcName, _compiled];
+};
+
+#include "PREP.hpp"
+#include "fn_compile.sqf"
+
+#ifdef FINAL
+{
+    _x params ["_funcVar", "_funcName"];
+    private _compiled = COMPILE_C (call COMPILE_C _funcVar);
+    missionNamespace setVariable [_funcName, _compiled];
+    uiNamespace setVariable [_funcName, _compiled];
+} forEach _cFuncs;
+#endif
+```
+
+---
+
+### Step 4: Replace `RemoteEvent` and `pushBackNet` in `fn_compile.sqf`
+
+In `OOP/functions/fn_compile.sqf` (near lines 525–546), replace the four `EFL_FUNC(...)` pass-throughs (`RemoteExec`, `RemoteEvent`, `pushBackGlobal`, `pushBackNet`).
+
+#### 1. Standalone `CFUNC(RemoteEvent)` (CBA-only)
+
+This ~25-line dispatcher preserves 100% of `REMOTE_EXEC_OBJCLASS` / `REMOTE_EXEC_OBJINSTANCE` routing behavior using standard `CBA_fnc_*Event` functions:
+
+```sqf
+CFUNC(RemoteEvent) = {
+    params ["_eventName", ["_args", []], ["_target", false], ["_jip", false]];
+
+    if (_target in [false, clientOwner]) exitWith {
+        [_eventName, _args] call CBA_fnc_localEvent;
+    };
+    if (_target isEqualTo 2) exitWith {
+        [_eventName, _args] call CBA_fnc_serverEvent;
+    };
+    if (_target isEqualTo true) exitWith {
+        if !(_jip isEqualTypeAny ["", objNull]) then {_jip = "";};
+        [_eventName, _args, _NIL(_jip)] call CBA_fnc_globalEventJIP;
+    };
+    if (_target isEqualTo 0) exitWith {
+        [_eventName, _args] call CBA_fnc_globalEvent;
+    };
+    if (_target isEqualType 1) exitWith {
+        [_eventName, _args, _target] call CBA_fnc_ownerEvent;
+    };
+    if (_target isEqualType objNull) exitWith {
+        [_eventName, _args, _target] call CBA_fnc_targetEvent;
+    };
+    if (_target isEqualType []) exitWith {
+        {
+            [_eventName, _args, _x] call FUNC(RemoteEvent);
+        } forEach _target;
+    };
+    [_eventName, _args] call CBA_fnc_localEvent;
+};
+```
+
+#### 2. Standalone `CFUNC(pushBackNet)` — Choose Option A or Option B
+
+**Option A (Recommended — CBA delta-sync, identical MP safety to EFL):**  
+Register a tiny event handler in `OOP/functions/fn_initCBAEvents.sqf` alongside `callClassInstance`:
+
+```sqf
+// OOP/functions/fn_initCBAEvents.sqf
+[OOP_SPREF(pushBack), {
+    params ["_namespace", "_varname", "_element", ["_unique", true]];
+    if !(_namespace isEqualTypeAny [objNull, missionNamespace, grpNull, locationNull, displayNull, controlNull, teamMemberNull, taskNull]) exitWith {};
+    private _array = _namespace getVariable [_varname, []];
+    if (_unique) then {
+        _array pushBackUnique _element;
+    } else {
+        _array pushBack _element;
+    };
+    _namespace setVariable [_varname, _array];
+}] call CBA_fnc_addEventHandler;
+```
+
+Then implement `CFUNC(pushBackNet)` in `OOP/functions/fn_compile.sqf`:
+
+```sqf
+CFUNC(pushBackNet) = {
+    params ["_namespace", "_varname", "_element", ["_unique", true], ["_callEH", false], ["_target", true], ["_jip", true]];
+    if (isNil "_element") exitWith {};
+    [OOP_SPREF(pushBack), [_namespace, _varname, _element, _unique], _target, _jip] call FUNC(RemoteEvent);
+};
+```
+
+**Option B (Simplest — pure `setVariable`, no extra CBA event):**  
+If all global instances are created from a single authority (e.g., always on the server), you can replace `CFUNC(pushBackNet)` with 6 lines and leave `fn_initCBAEvents.sqf` untouched:
+
+```sqf
+CFUNC(pushBackNet) = {
+    params ["_namespace", "_varname", "_element", ["_unique", true], ["_callEH", false], ["_target", false]];
+    if (isNil "_element") exitWith {};
+    private _array = +(_namespace getVariable [_varname, []]);
+    if (_unique) then {_array pushBackUnique _element} else {_array pushBack _element};
+    _namespace setVariable [_varname, _array, _target];
+};
+```
+
+> **Trade-off between Option A and B:** Option A appends incrementally on each client (no lost updates if two machines instantiate concurrently, and avoids re-transmitting the entire global instance array on every new instance). Option B is simpler and uses native `setVariable` JIP state directly, making it ideal when only the server creates global instances.
+
+#### 3. Delete Unused EFL Pass-Throughs
+
+Remove `CFUNC(RemoteExec)` and `CFUNC(pushBackGlobal)` from `fn_compile.sqf` (unless your own scripts call them directly).
+
+---
+
+### Step 5: Update Consumer Addons
+
+In any consumer mod (`MYMOD`) using standalone `TAG_OOP`:
+1. Remove `"TAG_EFL"` from `requiredAddons[]` in `MYMOD/config.cpp` (keep `"cba_common"`, `"A3_Functions_F"`, `"TAG_OOP"`).
+2. Remove `#define EFL_PREF TAG_EFL` from `MYMOD/includes/main.hpp`.
+3. In `MYMOD/includes/defines.hpp`, include `standaloneMacros.hpp` from `TAG_OOP` instead of `TAG_EFL`'s `defines.hpp`:
+   ```cpp
+   #include "\z\tag\addons\tag_oop\includes\standaloneMacros.hpp"
+   #include "main.hpp"
+   ```
+
+> **What about removing `CBA_A3` as well?**  
+> `TAG_OOP` only uses `CBA_A3` for two things: `Extended_PreStart_EventHandlers` / `Extended_PreInit_EventHandlers` (which can be replaced by Arma's native `CfgFunctions` `preStart = 1` / `preInit = 1` — already templated in `OOP/includes/CfgFunctions.hpp`) and `CBA_fnc_*Event` inside `RemoteEvent` (which can be replaced with native `remoteExecCall` + `CfgRemoteExec` whitelisting). Keeping `CBA_A3` is strongly recommended for multiplayer mods, however, because CBA events require no `CfgRemoteExec` configuration and handle JIP IDs cleanly.
